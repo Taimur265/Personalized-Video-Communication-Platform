@@ -1,0 +1,427 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User and Organization Models
+model Organization {
+  id                String   @id @default(uuid())
+  name              String
+  domain            String?  @unique
+  logo              String?
+  brandColors       Json?
+  brandGuidelines   Json?
+  complianceRules   Json?
+  subscriptionTier  String   @default("starter")
+  videoQuota        Int      @default(100)
+  videosUsed        Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  users             User[]
+  campaigns         Campaign[]
+  templates         Template[]
+  recipients        Recipient[]
+  videos            Video[]
+  integrations      Integration[]
+  apiKeys           ApiKey[]
+}
+
+model User {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  passwordHash      String
+  firstName         String
+  lastName          String
+  role              UserRole @default(USER)
+  avatar            String?
+  presenterProfile  Json?    // For avatar/presenter system
+  isActive          Boolean  @default(true)
+  lastLoginAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  organizationId    String
+  organization      Organization @relation(fields: [organizationId], references: [id])
+
+  campaigns         Campaign[]
+  videos            Video[]
+  activityLogs      ActivityLog[]
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  USER
+  VIEWER
+}
+
+// Recipient Management
+model Recipient {
+  id                    String   @id @default(uuid())
+  email                 String
+  firstName             String?
+  lastName              String?
+  company               String?
+  jobTitle              String?
+  industry              String?
+  phone                 String?
+  linkedinUrl           String?
+  timezone              String?
+  preferredLanguage     String?  @default("en")
+
+  // Personalization data
+  customFields          Json?
+  interactionHistory    Json?
+  preferences           Json?
+  engagementScore       Float?
+  lastContactedAt       DateTime?
+
+  // Consent and compliance
+  hasConsent            Boolean  @default(false)
+  consentDate           DateTime?
+  unsubscribed          Boolean  @default(false)
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organizationId        String
+  organization          Organization @relation(fields: [organizationId], references: [id])
+
+  campaignRecipients    CampaignRecipient[]
+  videos                Video[]
+
+  @@unique([email, organizationId])
+  @@index([organizationId, email])
+}
+
+// Campaign Management
+model Campaign {
+  id                    String   @id @default(uuid())
+  name                  String
+  description           String?
+  status                CampaignStatus @default(DRAFT)
+  type                  CommunicationType
+
+  // Campaign configuration
+  templateId            String?
+  template              Template? @relation(fields: [templateId], references: [id])
+  personalizationConfig Json?
+  deliveryConfig        Json?
+  scheduleConfig        Json?
+
+  // Metrics
+  totalRecipients       Int      @default(0)
+  videosGenerated       Int      @default(0)
+  videosSent            Int      @default(0)
+  videosViewed          Int      @default(0)
+  totalWatchTime        Int      @default(0)
+  clickThroughs         Int      @default(0)
+
+  scheduledAt           DateTime?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organizationId        String
+  organization          Organization @relation(fields: [organizationId], references: [id])
+  createdById           String
+  createdBy             User     @relation(fields: [createdById], references: [id])
+
+  recipients            CampaignRecipient[]
+  videos                Video[]
+
+  @@index([organizationId, status])
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  GENERATING
+  READY
+  SENDING
+  COMPLETED
+  PAUSED
+  CANCELLED
+}
+
+enum CommunicationType {
+  SALES_PROSPECTING
+  POST_DEMO_FOLLOWUP
+  PROPOSAL_DELIVERY
+  CUSTOMER_ONBOARDING
+  HEALTH_CHECK
+  RENEWAL
+  INTERNAL_ANNOUNCEMENT
+  EVENT_INVITATION
+  THANK_YOU
+  CUSTOM
+}
+
+model CampaignRecipient {
+  id                String   @id @default(uuid())
+  status            RecipientStatus @default(PENDING)
+  personalizedData  Json?
+  errorMessage      String?
+
+  sentAt            DateTime?
+  viewedAt          DateTime?
+  clickedAt         DateTime?
+
+  campaignId        String
+  campaign          Campaign @relation(fields: [campaignId], references: [id])
+  recipientId       String
+  recipient         Recipient @relation(fields: [recipientId], references: [id])
+  videoId           String?   @unique
+  video             Video?    @relation(fields: [videoId], references: [id])
+
+  @@unique([campaignId, recipientId])
+  @@index([campaignId, status])
+}
+
+enum RecipientStatus {
+  PENDING
+  GENERATING
+  GENERATED
+  SENDING
+  SENT
+  DELIVERED
+  VIEWED
+  CLICKED
+  BOUNCED
+  FAILED
+  UNSUBSCRIBED
+}
+
+// Template System
+model Template {
+  id                    String   @id @default(uuid())
+  name                  String
+  description           String?
+  type                  CommunicationType
+  isPublic              Boolean  @default(false)
+  isActive              Boolean  @default(true)
+
+  // Script template
+  scriptTemplate        String   @db.Text
+  scriptVariables       Json?
+
+  // Visual configuration
+  visualConfig          Json?
+  thumbnailUrl          String?
+
+  // Brand settings
+  brandOverrides        Json?
+
+  // Compliance
+  requiredDisclosures   Json?
+  complianceChecks      Json?
+
+  // Performance metrics
+  usageCount            Int      @default(0)
+  avgEngagementRate     Float?
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organizationId        String
+  organization          Organization @relation(fields: [organizationId], references: [id])
+
+  campaigns             Campaign[]
+
+  @@index([organizationId, type])
+}
+
+// Video Generation
+model Video {
+  id                    String   @id @default(uuid())
+  status                VideoStatus @default(PENDING)
+
+  // Generated content
+  personalizedScript    String?  @db.Text
+  audioUrl              String?
+  videoUrl              String?
+  thumbnailUrl          String?
+  duration              Int?     // in seconds
+  fileSize              Int?     // in bytes
+
+  // Personalization details
+  personalizationData   Json?
+  visualCustomizations  Json?
+
+  // Presenter info
+  presenterType         PresenterType @default(AI_AVATAR)
+  presenterId           String?
+
+  // Quality and compliance
+  qualityScore          Float?
+  complianceStatus      ComplianceStatus @default(PENDING)
+  complianceNotes       String?
+
+  // Delivery
+  deliveryMethod        String?
+  deliveryStatus        String?
+  deliveredAt           DateTime?
+
+  // Engagement tracking
+  viewCount             Int      @default(0)
+  uniqueViews           Int      @default(0)
+  totalWatchTime        Int      @default(0)
+  avgWatchPercentage    Float?
+  clickCount            Int      @default(0)
+
+  // Processing
+  processingStartedAt   DateTime?
+  processingCompletedAt DateTime?
+  errorMessage          String?
+  retryCount            Int      @default(0)
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organizationId        String
+  organization          Organization @relation(fields: [organizationId], references: [id])
+  campaignId            String
+  campaign              Campaign @relation(fields: [campaignId], references: [id])
+  recipientId           String
+  recipient             Recipient @relation(fields: [recipientId], references: [id])
+  createdById           String
+  createdBy             User     @relation(fields: [createdById], references: [id])
+
+  campaignRecipient     CampaignRecipient?
+  videoEvents           VideoEvent[]
+
+  @@index([organizationId, status])
+  @@index([campaignId, status])
+}
+
+enum VideoStatus {
+  PENDING
+  QUEUED
+  GENERATING_SCRIPT
+  GENERATING_AUDIO
+  GENERATING_VIDEO
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum PresenterType {
+  AI_AVATAR
+  REAL_PERSON
+  VOICE_ONLY
+  ANIMATED
+}
+
+enum ComplianceStatus {
+  PENDING
+  APPROVED
+  FLAGGED
+  REJECTED
+}
+
+// Video Analytics
+model VideoEvent {
+  id          String   @id @default(uuid())
+  eventType   String
+  eventData   Json?
+  timestamp   DateTime @default(now())
+
+  // Viewer info
+  viewerIp    String?
+  userAgent   String?
+  deviceType  String?
+  location    Json?
+
+  videoId     String
+  video       Video    @relation(fields: [videoId], references: [id])
+
+  @@index([videoId, eventType])
+  @@index([timestamp])
+}
+
+// Integrations
+model Integration {
+  id              String   @id @default(uuid())
+  type            IntegrationType
+  name            String
+  isActive        Boolean  @default(true)
+  config          Json?
+  credentials     Json?    // Encrypted
+  lastSyncAt      DateTime?
+  syncStatus      String?
+  errorMessage    String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, type])
+}
+
+enum IntegrationType {
+  SALESFORCE
+  HUBSPOT
+  MICROSOFT_DYNAMICS
+  OUTREACH
+  SALESLOFT
+  APOLLO
+  MARKETO
+  PARDOT
+  MAILCHIMP
+  GAINSIGHT
+  CHURNZERO
+  TOTANGO
+  WORKDAY
+  BAMBOOHR
+  GOOGLE_CALENDAR
+  OUTLOOK_CALENDAR
+  SLACK
+  TEAMS
+  CUSTOM_WEBHOOK
+}
+
+// API Keys for external access
+model ApiKey {
+  id              String   @id @default(uuid())
+  name            String
+  keyHash         String   @unique
+  lastUsedAt      DateTime?
+  expiresAt       DateTime?
+  isActive        Boolean  @default(true)
+  permissions     Json?
+
+  createdAt       DateTime @default(now())
+
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([keyHash])
+}
+
+// Activity Logging
+model ActivityLog {
+  id          String   @id @default(uuid())
+  action      String
+  entityType  String
+  entityId    String?
+  details     Json?
+  ipAddress   String?
+  userAgent   String?
+
+  createdAt   DateTime @default(now())
+
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+}
